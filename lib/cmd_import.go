@@ -362,7 +362,6 @@ func CmdImport(f CmdImportFlags, args []string, printHelp func()) error {
 			return err
 		}
 
-		fieldsResolved := false
 		for {
 			// Decode one JSON document.
 			var row interface{}
@@ -382,10 +381,8 @@ func CmdImport(f CmdImportFlags, args []string, printHelp func()) error {
 				)
 			}
 
-			if !fieldsResolved {
-				fieldsResolved = true
-				ParseJSONKeys(mResult, &f)
-			}
+			// records can have different keys, so resolve the fields of each one.
+			ParseJSONKeys(mResult, &f)
 
 			// convert 2 IPs into IP range?
 			var networkStr string
@@ -533,6 +530,7 @@ func ParseJSONKeys(result map[string]interface{}, f *CmdImportFlags) {
 	// determine fields
 	// NOTE: even though there are no headers for JSON, we reuse that variable to signal the need to extract fields
 	if f.FieldsFromHdr {
+		f.Fields = f.Fields[:0]
 		for key := range result {
 			switch key {
 			case "start_ip", "end_ip", "join_key", "range":

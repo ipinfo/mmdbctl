@@ -4,6 +4,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -291,6 +292,83 @@ func TestCmdImport_TSVWithContent(t *testing.T) {
 			},
 		},
 	})
+}
+
+func TestCmdImport_JSONSparseRecords(t *testing.T) {
+	jsonData := `{"range": "1.0.0.0/24", "country": "AU"}
+{"range": "8.8.8.0/24", "country": "US", "city": "Mountain View"}
+{"start_ip": "9.9.9.0", "end_ip": "9.9.9.255", "join_key": "9.9.0.0", "is_anycast": true}`
+
+	tests := []struct {
+		name     string
+		fields   []string
+		noFields bool
+		expected map[string]map[string]any
+	}{
+		{
+			name: "all fields of every record by default",
+			expected: map[string]map[string]any{
+				"1.0.0.1": {"country": "AU"},
+				"8.8.8.8": {"country": "US", "city": "Mountain View"},
+				"9.9.9.9": {"is_anycast": true},
+			},
+		},
+		{
+			name:   "only the requested fields with --fields",
+			fields: []string{"city"},
+			expected: map[string]map[string]any{
+				"1.0.0.1": {},
+				"8.8.8.8": {"city": "Mountain View"},
+				"9.9.9.9": {},
+			},
+		},
+		{
+			name:     "only the network with --no-fields",
+			noFields: true,
+			expected: map[string]map[string]any{
+				"1.0.0.1": {"network": "1.0.0.0/24"},
+				"8.8.8.8": {"network": "8.8.8.0/24"},
+				"9.9.9.9": {"network": "9.9.9.0-9.9.9.255"},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tempDir := t.TempDir()
+			inputFile := filepath.Join(tempDir, "input.json")
+			outputFile := filepath.Join(tempDir, "output.mmdb")
+			if err := os.WriteFile(inputFile, []byte(jsonData), 0644); err != nil {
+				t.Fatal(err)
+			}
+
+			f := CmdImportFlagsDefaults
+			f.In = inputFile
+			f.Out = outputFile
+			f.Fields = tt.fields
+			f.NoFields = tt.noFields
+			f.NoNetwork = true
+			if err := CmdImport(f, []string{}, func() {}); err != nil {
+				t.Fatalf("unexpected error: %s", err)
+			}
+
+			db, err := maxminddb.Open(outputFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+
+			for ip, expected := range tt.expected {
+				record := map[string]any{}
+				if err := db.Lookup(netip.MustParseAddr(ip)).Decode(&record); err != nil {
+					t.Fatal(err)
+				}
+				if !reflect.DeepEqual(record, expected) {
+					t.Errorf("%s: expected %v, got %v", ip, expected, record)
+				}
+			}
+		})
+	}
 }
 
 func TestCmdImport_JSONWithContent(t *testing.T) {
